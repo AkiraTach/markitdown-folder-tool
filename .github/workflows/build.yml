@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -49,3 +52,17 @@ jobs:
         with:
           name: markitdown-folder-exe
           path: dist/markitdown-folder.exe
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/markitdown-folder.exe --clobber
+          else
+            gh release create "$TAG" dist/markitdown-folder.exe \
+              --title "$TAG" \
+              --notes "Automated build from commit ${{ github.sha }}."
+          fi
