@@ -1,0 +1,49 @@
+name: Build Windows exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build one-file exe
+        run: >
+          pyinstaller --noconfirm --onefile --console
+          --name markitdown-folder
+          --collect-all markitdown
+          --collect-all magika
+          --collect-all onnxruntime
+          --collect-data pptx
+          --collect-data docx
+          app.py
+
+      - name: Smoke test (headless conversion)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke/in | Out-Null
+          Set-Content -Path smoke/in/hello.txt -Value "# Hello`n`nOffline conversion test." -Encoding UTF8
+          Set-Content -Path smoke/in/data.csv -Value "a,b`n1,2" -Encoding UTF8
+          ./dist/markitdown-folder.exe smoke/in smoke/out
+          if (-not (Test-Path smoke/out/hello.md)) { throw "hello.md missing" }
+          if (-not (Test-Path smoke/out/data.md)) { throw "data.md missing" }
+          Get-Content smoke/out/hello.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: markitdown-folder-exe
+          path: dist/markitdown-folder.exe

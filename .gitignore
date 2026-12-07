@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+test-in/
+test-in_md/
+build/
+dist/
+*.spec
