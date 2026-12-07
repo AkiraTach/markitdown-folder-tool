@@ -27,6 +27,19 @@ A `_conversion_log.txt` in the output root records the result for every file.
 | Images | jpg, png, gif, bmp, tif, webp (EXIF metadata only) |
 | Other | zip (contents merged into a single md), md (copied as-is) |
 
+## Excel cleanup
+
+Excel output goes through a cleanup pass, because MarkItDown reads sheets
+with pandas and pandas fills empty areas with placeholders:
+
+- Cells whose entire value is a pandas placeholder (`NaN`, `NaT`, `<NA>`,
+  `None`, `Unnamed: N`) are emptied. This is whole-cell matching only: real
+  text such as "finance" or "banana" is never altered
+- Rows and columns that end up completely empty are dropped, so form-style
+  sheets (e.g. Japanese design documents) collapse to their used area
+- Office lock files (`~$...`), created while a workbook is open in Excel,
+  are skipped. Close Excel before converting a folder
+
 ## Not supported / notes
 
 - **Legacy .doc / .ppt are not supported** (only .docx / .pptx; .xls works)
