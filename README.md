@@ -24,7 +24,7 @@ A `_conversion_log.txt` in the output root records the result for every file.
 | --- | --- |
 | Documents | pdf, docx, pptx, xlsx, xls, msg (Outlook mail), epub |
 | Web / data | html, htm, csv, tsv, json, xml, txt |
-| Images | jpg, png, gif, bmp, tif, webp (EXIF metadata only) |
+| Images | jpg, png, gif, bmp, tif, webp (OCR text; EXIF metadata when no text is found) |
 | Other | zip (contents merged into a single md), md (copied as-is) |
 
 ## Excel cleanup
@@ -40,10 +40,25 @@ with pandas and pandas fills empty areas with placeholders:
 - Office lock files (`~$...`), created while a workbook is open in Excel,
   are skipped. Close Excel before converting a folder
 
+## OCR (scanned PDFs and images)
+
+Tesseract OCR is bundled into the exe, so recognition also works fully
+offline. Languages: Japanese, Simplified Chinese, and English
+(`jpn+chi_sim+eng`; override with the `MARKITDOWN_OCR_LANG` environment
+variable, e.g. `eng`).
+
+- Image files are converted from their OCR text; the previous EXIF-only
+  output is kept when no text is recognized
+- PDFs keep their normal text-layer conversion. Pages with no text layer
+  (scanned pages) are rendered at 300 DPI and OCR'd: for an all-scanned
+  PDF the OCR text becomes the document; for a mixed PDF it is appended
+  under an `## OCR (scanned pages)` heading
+- Expect errors on handwriting, blurry or low-resolution scans, and
+  complex layouts; tables inside scans come out as plain text lines
+
 ## Not supported / notes
 
 - **Legacy .doc / .ppt are not supported** (only .docx / .pptx; .xls works)
-- **No OCR for scanned PDFs**: image-only PDFs convert to empty or near-empty output. OCR requires cloud services or an LLM, which conflicts with this tool's offline design, so it is not included
 - Audio transcription (mp3/wav), YouTube, and Azure document services all require a network connection and are not included
 - Same-stem files in one folder (`report.docx` and `report.xlsx`) never overwrite each other: the first becomes `report.md`, the next `report__xlsx.md`
 - Unsupported formats are skipped and counted in the log

@@ -26,6 +26,30 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Cache bundled Tesseract
+        id: tess-cache
+        uses: actions/cache@v4
+        with:
+          path: tesseract
+          key: tesseract-5.4.0.20240606-jpn-chi_sim-eng
+
+      - name: Install Tesseract (bundled into the exe)
+        if: steps.tess-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe" -OutFile tesseract-setup.exe
+          Start-Process ./tesseract-setup.exe -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=C:\tesseract-ocr'
+          New-Item -ItemType Directory -Force tesseract/tessdata | Out-Null
+          Copy-Item C:\tesseract-ocr\tesseract.exe tesseract/
+          Copy-Item C:\tesseract-ocr\*.dll tesseract/
+          foreach ($lang in 'eng', 'jpn', 'chi_sim') {
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$lang.traineddata" -OutFile "tesseract/tessdata/$lang.traineddata"
+          }
+
+      - name: Verify bundled Tesseract
+        shell: pwsh
+        run: ./tesseract/tesseract.exe --version
+
       - name: Build one-file exe
         run: >
           pyinstaller --noconfirm --onefile --console
@@ -33,8 +57,10 @@ jobs:
           --collect-all markitdown
           --collect-all magika
           --collect-all onnxruntime
+          --collect-all pymupdf
           --collect-data pptx
           --collect-data docx
+          --add-data "tesseract;tesseract"
           app.py
 
       - name: Smoke test (headless conversion)
@@ -43,10 +69,28 @@ jobs:
           New-Item -ItemType Directory -Force smoke/in | Out-Null
           Set-Content -Path smoke/in/hello.txt -Value "# Hello`n`nOffline conversion test." -Encoding UTF8
           Set-Content -Path smoke/in/data.csv -Value "a,b`n1,2" -Encoding UTF8
+          @'
+          from PIL import Image, ImageDraw, ImageFont
+          img = Image.new("RGB", (1400, 300), "white")
+          font = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 100)
+          ImageDraw.Draw(img).text((40, 90), "Hello OCR World", fill="black", font=font)
+          img.save("smoke/in/scan.png")
+          import pymupdf
+          doc = pymupdf.open()
+          page = doc.new_page(width=595, height=842)
+          page.insert_image(page.rect, filename="smoke/in/scan.png")
+          doc.save("smoke/in/scanpdf.pdf")
+          '@ | Set-Content make_fixtures.py -Encoding UTF8
+          python make_fixtures.py
           ./dist/markitdown-folder.exe smoke/in smoke/out
           if (-not (Test-Path smoke/out/hello.md)) { throw "hello.md missing" }
           if (-not (Test-Path smoke/out/data.md)) { throw "data.md missing" }
+          if (-not (Test-Path smoke/out/scan.md)) { throw "scan.md missing" }
+          if (-not (Select-String -Path smoke/out/scan.md -Pattern "Hello" -Quiet)) { throw "scan.md has no OCR text" }
+          if (-not (Test-Path smoke/out/scanpdf.md)) { throw "scanpdf.md missing" }
+          if (-not (Select-String -Path smoke/out/scanpdf.md -Pattern "Hello" -Quiet)) { throw "scanpdf.md has no OCR text" }
           Get-Content smoke/out/hello.md
+          Get-Content smoke/out/scanpdf.md
 
       - uses: actions/upload-artifact@v4
         with:

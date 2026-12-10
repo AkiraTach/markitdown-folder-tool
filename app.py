@@ -7,12 +7,16 @@ sibling folder named "<folder>_md", preserving the directory structure.
 Command line use:
     markitdown-folder <input_folder> [output_folder]
 
-Fully offline: only MarkItDown's local converters are used.
+Fully offline: only MarkItDown's local converters are used, plus the
+bundled Tesseract OCR engine for images and scanned (image-only) PDFs.
 """
 
+import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -25,6 +29,14 @@ SUPPORTED = {
 }
 # Markdown files are copied unchanged so the output mirrors the input.
 COPY_AS_IS = {".md", ".markdown"}
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+# OCR languages (Tesseract names); override with MARKITDOWN_OCR_LANG.
+OCR_LANG = os.environ.get("MARKITDOWN_OCR_LANG", "jpn+chi_sim+eng")
+OCR_DPI = 300
+# A PDF page whose text layer holds fewer characters than this counts as
+# image-only and goes through OCR.
+MIN_PAGE_TEXT = 5
 
 # Values pandas emits for empty cells and headerless columns in Excel files.
 NOISE_CELLS = {"NaN", "nan", "NaT", "<NA>", "None"}
@@ -91,6 +103,69 @@ def clean_excel_markdown(markdown: str) -> str:
     return "\n".join(out).strip("\n") + "\n"
 
 
+def find_tesseract() -> tuple[str, Path | None] | None:
+    """Locate Tesseract: the copy bundled with the app first, then PATH.
+
+    Returns (exe path, tessdata dir), or None when OCR is unavailable.
+    The tessdata dir is None for a system install (its default applies).
+    """
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass) / "tesseract")
+    roots.append(Path(__file__).resolve().parent / "tesseract")
+    exe_name = "tesseract.exe" if os.name == "nt" else "tesseract"
+    for root in roots:
+        if (root / exe_name).is_file():
+            return str(root / exe_name), root / "tessdata"
+    found = shutil.which("tesseract")
+    return (found, None) if found else None
+
+
+def _ocr_png(png: Path, tess: tuple[str, Path | None]) -> str:
+    exe, tessdata = tess
+    args = [exe, str(png), "stdout", "-l", OCR_LANG]
+    if tessdata is not None:
+        args += ["--tessdata-dir", str(tessdata)]
+    proc = subprocess.run(
+        args, capture_output=True, timeout=600,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return proc.stdout.decode("utf-8", errors="replace").strip()
+
+
+def ocr_image_file(src: Path, tess: tuple[str, Path | None]) -> str:
+    """OCR a standalone image file (first frame for animated formats)."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as tmp:
+        png = Path(tmp) / "image.png"
+        with Image.open(src) as im:
+            im.seek(0)
+            im.convert("RGB").save(png)
+        return _ocr_png(png, tess)
+
+
+def ocr_pdf_scanned_pages(src: Path, tess: tuple[str, Path | None]) -> str:
+    """OCR the image-only pages of a PDF; '' when every page has text."""
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf
+
+    sections = []
+    with pymupdf.open(src) as doc, tempfile.TemporaryDirectory() as tmp:
+        for i, page in enumerate(doc):
+            if len(page.get_text().strip()) >= MIN_PAGE_TEXT:
+                continue
+            png = Path(tmp) / f"page{i + 1}.png"
+            page.get_pixmap(dpi=OCR_DPI).save(png)
+            text = _ocr_png(png, tess)
+            if text:
+                sections.append(f"### Page {i + 1}\n\n{text}")
+    return "\n\n".join(sections)
+
+
 def pick_folder(title: str) -> Path | None:
     import tkinter as tk
     from tkinter import filedialog
@@ -135,6 +210,8 @@ def convert_folder(input_dir: Path, output_dir: Path) -> int:
     print("-" * 60)
 
     converter = MarkItDown()
+    tess = find_tesseract()
+    print(f"OCR   : {'on (' + OCR_LANG + ')' if tess else 'off (Tesseract not found)'}")
     converted, copied, failed = 0, 0, []
     taken_by_dir: dict[Path, set[str]] = {}
 
@@ -146,18 +223,42 @@ def convert_folder(input_dir: Path, output_dir: Path) -> int:
         dst = out_dir / target_name(src, taken)
         label = f"[{i}/{len(todo)}] {rel}"
         try:
-            if src.suffix.lower() in COPY_AS_IS:
+            suffix = src.suffix.lower()
+            if suffix in COPY_AS_IS:
                 shutil.copy2(src, dst)
                 copied += 1
                 print(f"{label}  (copied)")
             else:
-                result = converter.convert(str(src))
-                text = result.markdown
-                if src.suffix.lower() in {".xlsx", ".xls"}:
-                    text = clean_excel_markdown(text)
+                note = ""
+                text = None
+                if suffix in IMAGE_EXTS and tess is not None:
+                    try:
+                        ocr = ocr_image_file(src, tess)
+                    except Exception:
+                        ocr = ""
+                    if len(ocr) >= 2:
+                        text, note = ocr + "\n", "  (OCR)"
+                if text is None:
+                    result = converter.convert(str(src))
+                    text = result.markdown
+                    if suffix in {".xlsx", ".xls"}:
+                        text = clean_excel_markdown(text)
+                    elif suffix == ".pdf" and tess is not None:
+                        try:
+                            ocr = ocr_pdf_scanned_pages(src, tess)
+                        except Exception:
+                            ocr = ""
+                        if ocr:
+                            note = "  (OCR: scanned pages)"
+                            if len(text.strip()) < 20:
+                                text = ocr + "\n"
+                            else:
+                                text = (text.rstrip("\n")
+                                        + "\n\n---\n\n## OCR (scanned pages)\n\n"
+                                        + ocr + "\n")
                 dst.write_text(text, encoding="utf-8")
                 converted += 1
-                print(f"{label}  ->  {dst.name}")
+                print(f"{label}  ->  {dst.name}{note}")
         except Exception:
             failed.append(rel)
             print(f"{label}  FAILED")
