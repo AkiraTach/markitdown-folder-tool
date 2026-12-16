@@ -16,7 +16,7 @@ You can also **drag a folder onto the exe icon**, or run it from the command lin
 markitdown-folder.exe <input_folder> [output_folder]
 ```
 
-A `_conversion_log.txt` in the output root records the result for every file.
+The final console summary lists any files that failed.
 
 ## Supported formats
 

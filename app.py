@@ -271,10 +271,6 @@ def convert_folder(input_dir: Path, output_dir: Path) -> int:
         f"Failed: {len(failed)}",
         *[f"  FAILED: {rel}" for rel in failed],
     ]
-    (output_dir / "_conversion_log.txt").write_text(
-        "\n".join(lines) + "\n", encoding="utf-8"
-    )
-
     print("-" * 60)
     print("\n".join(lines))
     print(f"Done. Output folder: {output_dir}")
